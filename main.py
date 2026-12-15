@@ -1,103 +1,125 @@
-import os
-import uuid
-import requests
-from fastapi import FastAPI, Request, HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse
-from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GetStars — Покупка Telegram Звёзд</title>
+    <script>
+        const s = document.createElement('script');
+        s.src = 'https://cdn.' + 'tailwindcss.com';
+        document.head.appendChild(s);
+    </script>
+</head>
+<body class="bg-slate-950 text-white min-h-screen flex flex-col items-center justify-between p-4 font-sans">
 
-app = FastAPI()
-templates = Jinja2Templates(directory="templates")
+    <div class="w-full max-w-md mx-auto mt-4">
+        <div class="text-center mb-6">
+            <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-amber-500/20 text-amber-400 text-3xl mb-3 shadow-lg shadow-amber-500/10">
+                ⭐️
+            </div>
+            <h1 class="text-3xl font-extrabold tracking-tight bg-gradient-to-r from-amber-300 to-yellow-500 bg-clip-text text-transparent">
+                GetStars
+            </h1>
+            <p class="text-slate-400 text-sm mt-1">Мгновенная покупка Telegram Stars по СБП и картам РФ</p>
+        </div>
 
-YOOKASSA_SHOP_ID = os.getenv("YOOKASSA_SHOP_ID", "ваш_shop_id")
-YOOKASSA_SECRET_KEY = os.getenv("YOOKASSA_SECRET_KEY", "ваш_секретный_ключ")
-BOT_TOKEN = os.getenv("BOT_TOKEN", "токен_вашего_бота")
-ADMIN_ID = os.getenv("ADMIN_ID", "ваш_telegram_id")
+        <div id="successBanner" class="hidden mb-5 p-4 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-200 text-sm text-center">
+            ✅ Оплата принята! Звёзды будут отправлены на ваш аккаунт в течение нескольких минут.
+        </div>
 
-PACKAGES = {
-    50: 84,
-    75: 125,
-    100: 165,
-    150: 249,
-    250: 415,
-    350: 580,
-    500: 825,
-    750: 1240,
-    1000: 1650,
-}
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
+            <label class="block text-sm font-medium text-slate-300 mb-2">
+                1. Ваш username в Telegram
+            </label>
+            <div class="relative mb-5">
+                <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 font-semibold">@</span>
+                <input type="text" id="username" placeholder="username" 
+                    class="w-full pl-9 pr-4 py-3 bg-slate-950 border border-slate-700 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 transition">
+            </div>
 
-class OrderRequest(BaseModel):
-    username: str
-    stars: int
+            <label class="block text-sm font-medium text-slate-300 mb-3">
+                2. Выберите пакет звёзд
+            </label>
+            <div class="grid grid-cols-3 gap-2.5 mb-6" id="packagesGrid">
+                {% for stars, price in packages.items() %}
+                <button type="button" onclick="selectPackage({{ stars }}, {{ price }}, this)"
+                    class="pkg-btn flex flex-col items-center justify-center p-3 rounded-xl border border-slate-800 bg-slate-950 hover:border-amber-400/60 transition active:scale-95">
+                    <span class="text-base font-bold text-white">⭐️ {{ stars }}</span>
+                    <span class="text-xs text-amber-400 font-medium mt-1">{{ price }} ₽</span>
+                </button>
+                {% endfor %}
+            </div>
 
-def send_telegram_message(text: str):
-    url = f"https://telegram.org{BOT_TOKEN}/sendMessage"
-    payload = {
-        "chat_id": ADMIN_ID,
-        "text": text,
-        "parse_mode": "HTML"
-    }
-    requests.post(url, json=payload)
+            <button id="payBtn" onclick="createPayment()"
+                class="w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 font-bold text-base shadow-lg shadow-amber-500/20 hover:opacity-95 active:scale-[0.99] transition disabled:opacity-50">
+                Выберите пакет звёзд
+            </button>
+            <p id="errorMsg" class="text-red-400 text-xs text-center mt-3 hidden"></p>
+        </div>
+    </div>
 
-@app.get("/", response_class=HTMLResponse)
-async def index(request: Request):
-    return templates.TemplateResponse("index.html", {"request": request, "packages": PACKAGES})
+    <footer class="text-slate-600 text-xs text-center mt-8 mb-2">
+        GetStars © 2026 • Оплата через ЮKassa (СБП / Карты)
+    </footer>
 
-@app.post("/create-payment")
-async def create_payment(order: OrderRequest, request: Request):
-    if order.stars not in PACKAGES:
-        raise HTTPException(status_code=400, detail="Неверный пакет звёзд")
-    
-    clean_username = order.username.strip().lstrip("@")
-    if not clean_username:
-        raise HTTPException(status_code=400, detail="Введите корректный username")
+    <script>
+        let selectedStars = null;
+        let selectedPrice = null;
 
-    amount = PACKAGES[order.stars]
-    idempotence_key = str(uuid.uuid4())
-    base_url = str(request.base_url).rstrip("/")
+        if (window.location.search.includes('status=success')) {
+            document.getElementById('successBanner').classList.remove('hidden');
+        }
 
-    response = requests.post(
-        "https://yookassa.ru",
-        auth=(YOOKASSA_SHOP_ID, YOOKASSA_SECRET_KEY),
-        headers={"Idempotence-Key": idempotence_key},
-        json={
-            "amount": {"value": f"{amount}.00", "currency": "RUB"},
-            "confirmation": {
-                "type": "redirect",
-                "return_url": f"{base_url}/?status=success"
-            },
-            "capture": True,
-            "description": f"GetStars: {order.stars} Stars для @{clean_username}",
-            "metadata": {
-                "username": clean_username,
-                "stars": order.stars,
-                "amount": amount
+        function selectPackage(stars, price, btn) {
+            selectedStars = stars;
+            selectedPrice = price;
+            document.querySelectorAll('.pkg-btn').forEach(el => {
+                el.classList.remove('border-amber-400', 'bg-amber-500/10');
+                el.classList.add('border-slate-800', 'bg-slate-950');
+            });
+            btn.classList.remove('border-slate-800', 'bg-slate-950');
+            btn.classList.add('border-amber-400', 'bg-amber-500/10');
+
+            const payBtn = document.getElementById('payBtn');
+            payBtn.textContent = `Оплатить ${price} ₽ за ${stars} ⭐️`;
+        }
+
+        async function createPayment() {
+            const username = document.getElementById('username').value.trim();
+            const errorMsg = document.getElementById('errorMsg');
+            const payBtn = document.getElementById('payBtn');
+            errorMsg.classList.add('hidden');
+
+            if (!username) {
+                errorMsg.textContent = 'Пожалуйста, введите ваш @username в Telegram';
+                errorMsg.classList.remove('hidden');
+                return;
+            }
+            if (!selectedStars) {
+                errorMsg.textContent = 'Выберите количество звёзд из списка';
+                errorMsg.classList.remove('hidden');
+                return;
+            }
+
+            payBtn.disabled = true;
+            payBtn.textContent = 'Переходим к оплате...';
+
+            try {
+                const res = await fetch('/create-payment', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username: username, stars: selectedStars })
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.detail || 'Ошибка сервера');
+                window.location.href = data.payment_url;
+            } catch (err) {
+                errorMsg.textContent = err.message;
+                errorMsg.classList.remove('hidden');
+                payBtn.disabled = false;
+                payBtn.textContent = `Оплатить ${selectedPrice} ₽ за ${selectedStars} ⭐️`;
             }
         }
-    )
-
-    if response.status_code != 200:
-        raise HTTPException(status_code=500, detail="Ошибка создания платежа в ЮKassa")
-
-    data = response.json()
-    return JSONResponse({"payment_url": data["confirmation"]["confirmation_url"]})
-
-@app.post("/yookassa-webhook")
-async def yookassa_webhook(request: Request):
-    event = await request.json()
-    if event.get("event") == "payment.succeeded":
-        payment = event.get("object", {})
-        meta = payment.get("metadata", {})
-        username = meta.get("username", "неизвестно")
-        stars = meta.get("stars", 0)
-        amount = meta.get("amount", 0)
-
-        msg = (
-            f"⭐️ <b>Новый оплаченный заказ в GetStars!</b>\n\n"
-            f"👤 Получатель: @{username}\n"
-            f"✨ Количество: <b>{stars} Stars</b>\n"
-            f"💰 Оплачено: <b>{amount} ₽</b>\n\n"
-            f"👉 Отправьте звёзды пользователю через @PremiumBot или профиль Telegram."
-        )
-        send_telegram_message(msg)
-    return {"status": "ok"}
+    </script>
+</body>
+</html>
